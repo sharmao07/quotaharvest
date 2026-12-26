@@ -17,38 +17,39 @@ When people try to automate burning that leftover quota with a blind loop, the o
 
 ## How QuotaHarvest Is Different From Competitors
 
-Most tools in this space only solve **one slice** of the problem (usually just counting tokens or blindly looping):
+QuotaHarvest **complements** usage viewers like `ccusage` and solves a different problem than autonomous Ralph loops or wait-and-resume wrappers:
 
-| Capability | `ccusage` | `ralph.sh` / `/ralph-loop` | `work-until-limit` | **QuotaHarvest** |
+| Capability | [`ccusage`](https://github.com/ryoppippi/ccusage) | [`frankbria/ralph-claude-code`](https://github.com/frankbria/ralph-claude-code) / [`snarktank/ralph`](https://github.com/snarktank/ralph) | `work-until-limit` / sleep loops | **QuotaHarvest** |
 |---|:---:|:---:|:---:|:---:|
-| Reads quota / usage | ✅ (passive viewer) | ❌ | Partial | ✅ (`ccusage` / env / flag / config) |
-| **Refuses tasks too big for remaining quota** | ❌ | ❌ | ❌ | **✅ Quota-Fit Picker (`S/M/L` + `value/cost`)** |
-| **Stops early inside a safe reserve (`10%`)** | ❌ | ❌ | Pause/resume only | **✅ Automatic `WRAP_UP` mode** |
-| **Scans your repo when backlog is empty** | ❌ | ❌ | ❌ | **✅ Zero-LLM `scout` (`TODO`/`FIXME`, missing tests, large files)** |
-| **Isolates every attempt off `main`** | ❌ | DIY | ❌ | **✅ Built-in `harvest/*` sandbox branches** |
+| Reads quota / usage | ✅ (best raw analytics) | ❌ | Partial | ✅ (`ccusage` / dual-window `weekly` + `5h` / env / flag) |
+| **Packs optimal tasks inside remaining %** | ❌ | ❌ | ❌ | **✅ Exact 0/1 knapsack `plan` + `next`** |
+| **Stops early inside a safe reserve (`10%`)** | ❌ | ❌ | Pause/resume after hitting wall | **✅ Proactive `WRAP_UP` mode + 3-failure circuit breaker** |
+| **Scans your repo when backlog is empty** | ❌ | ❌ | ❌ | **✅ Zero-LLM `scout` (auto-dedupes `IDEAS.md`)** |
+| **Isolates every attempt off `main`** | ❌ | Optional / DIY | ❌ | **✅ Built-in `harvest/*` sandbox branches** |
 | **Safely discards failed branches** | ❌ | ❌ | ❌ | **✅ Built-in `discard` (refuses non-sandbox branches)** |
 | **Morning review summary (`HARVEST.md`)** | ❌ | ❌ | ❌ | **✅ Auto-generated kept / discarded / cost report** |
 | **Auto-checks completed tasks in `TODO.md`** | ❌ | Manual | ❌ | **✅ `--task-id FILE:LINE`** |
-| **Works across agents (Claude Code, Codex, Gemini CLI, Antigravity)** | Claude/Codex logs | Shell wrappers | Claude Code focused | **✅ Universal `SKILL.md` + JSON CLI** |
-| **Runtime dependencies** | npm package | Bash scripts | Registry skill | **0 (pure Node >= 18)** |
+| **Works across agents (Claude Code, Codex, Gemini CLI, Antigravity)** | Claude/Codex logs | Shell / plugin | Mostly Claude Code | **✅ Universal `SKILL.md` + JSON CLI** |
+| **Runtime dependencies** | npm package | Bash / plugin | Registry skill | **0 (pure Node >= 18)** |
 
 ### In One Line Each
-- **`ccusage`** tells you *how many tokens you burned*. **QuotaHarvest** decides *what to build with what's left*.
-- **`ralph.sh`** blindly loops until it hits a wall and leaves broken code. **QuotaHarvest** sizes every task to your remaining budget and lands cleanly inside a `10%` reserve.
-- **`work-until-limit`** focuses on pausing and resuming across Claude Code reset windows. **QuotaHarvest** is agent-agnostic, scouts real repo improvements when `TODO.md` is empty, isolates every attempt in `harvest/*` branches, and hands you a morning `HARVEST.md`.
+- **`ryoppippi/ccusage`** → *"Show me what I spent."* (QuotaHarvest plugs directly into it.)
+- **Ralph family (`ralph-claude-code`, `snarktank/ralph`, `ralph-loop`)** → *"Keep running until the task/PRD is done."*
+- **`work-until-limit` & sleep wrappers** → *"Pause when I hit the wall, then resume after reset."*
+- **QuotaHarvest** → *"I have **X% left** — pack only the highest-value work that **actually finishes cleanly** before the limit hits, off `main`, with a morning report."*
 
 ---
 
 ## How the Loop Works
 
 ```text
-  [1] status        Read remaining quota & lock 10% safe reserve
+  [1] status        Read remaining quota (weekly + 5h) & lock 10% safe reserve
         │
         ├── <= 0%   → STOP     (exit cleanly, touch nothing)
         ├── <= 10%  → WRAP_UP  (no new features → run tests → HARVEST.md)
-        └── > 10%   → usable = remaining - 10%
+        └── > 10%   → usable = min(weekly, 5h) - 10%
                         │
-  [2] next              Pick highest (value / cost) task <= usable%
+  [2] plan / next       Pack highest-value tasks <= usable% (0/1 knapsack)
         │               (If backlog is empty → scout repo for real tasks!)
         ▼
   [3] sandbox           Create isolated branch: harvest/<slug>
