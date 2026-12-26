@@ -82,6 +82,33 @@ test("scoutRepo finds TODO comments and missing test files", () => {
   }
 });
 
+test("dual-window quota picks the tighter (binding) limit", () => {
+  const q1 = detectQuota({
+    config: DEFAULT_CONFIG,
+    cliWeeklyPct: 48,
+    cliFiveHourPct: 65,
+    cliWeeklyReset: "2d 5h",
+    cliFiveHourReset: "16m",
+  });
+  assert.equal(q1.remainingPct, 48);
+  assert.equal(q1.usablePct, 38);
+  assert.equal(q1.limitingWindow, "weekly");
+  assert.equal(q1.resetIn, "2d 5h");
+  assert.equal(q1.mode, "HARVEST");
+
+  const q2 = detectQuota({
+    config: DEFAULT_CONFIG,
+    cliWeeklyPct: 80,
+    cliFiveHourPct: 8,
+    cliFiveHourReset: "22m",
+  });
+  assert.equal(q2.remainingPct, 8);
+  assert.equal(q2.usablePct, 0);
+  assert.equal(q2.limitingWindow, "5h");
+  assert.equal(q2.resetIn, "22m");
+  assert.equal(q2.mode, "WRAP_UP");
+});
+
 test("CLI init -> doctor -> next -> record(--task-id) -> harvest end-to-end", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qh-test-"));
   try {

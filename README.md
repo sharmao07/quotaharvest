@@ -74,8 +74,8 @@ node /path/to/quotaharvest/bin/quotaharvest.js init --skill-dir ~/.agents/skills
 # 2. Check environment, git status, ccusage availability, and safety flags
 node /path/to/quotaharvest/bin/quotaharvest.js doctor
 
-# 3. Check quota & operating mode (auto-detects ccusage, or pass --remaining-pct manually)
-node /path/to/quotaharvest/bin/quotaharvest.js status --remaining-pct 35 --reset-in "6h"
+# 3. Check quota & operating mode (auto-detects ccusage, single %, or dual weekly + 5h windows)
+node /path/to/quotaharvest/bin/quotaharvest.js status --weekly-pct 48 --weekly-reset "2d 5h" --five-hour-pct 65 --five-hour-reset "16m"
 
 # 4. Scan repo for real TODO/FIXME items, missing unit tests, and oversized files
 node /path/to/quotaharvest/bin/quotaharvest.js scout --limit 5 --append

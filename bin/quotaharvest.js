@@ -64,13 +64,13 @@ function hasCommand(cmd) {
 }
 
 function printHelp() {
-  console.log(`QuotaHarvest v1.1.0 — Turn expiring AI quota into clean morning deliverables.
+  console.log(`QuotaHarvest v1.2.0 — Turn expiring AI quota into clean morning deliverables.
 
 Usage:
   quotaharvest init [--skill-dir PATH]
   quotaharvest doctor [--json]
-  quotaharvest status [--remaining-pct N] [--reset-in STR] [--json]
-  quotaharvest next [--remaining-pct N] [--file PATH] [--json]
+  quotaharvest status [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reset-in STR] [--json]
+  quotaharvest next [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--file PATH] [--json]
   quotaharvest scout [--limit N] [--append] [--json]
   quotaharvest sandbox --slug NAME [--json]
   quotaharvest discard [--branch NAME] [--to main] [--json]
@@ -177,6 +177,10 @@ function main() {
     config,
     cliRemainingPct: flags["remaining-pct"],
     cliResetIn: flags["reset-in"],
+    cliWeeklyPct: flags["weekly-pct"],
+    cliFiveHourPct: flags["five-hour-pct"],
+    cliWeeklyReset: flags["weekly-reset"],
+    cliFiveHourReset: flags["five-hour-reset"],
   });
 
   if (command === "status") {
@@ -188,6 +192,12 @@ function main() {
       console.log(
         `Remaining: ${quota.remainingPct !== null ? `${quota.remainingPct}%` : "unknown"} (reserve: ${quota.reservePct}%, usable: ${quota.usablePct}%)`
       );
+      if (quota.limitingWindow) {
+        const parts = [];
+        if (quota.weeklyPct !== null) parts.push(`weekly=${quota.weeklyPct}%`);
+        if (quota.fiveHourPct !== null) parts.push(`5h=${quota.fiveHourPct}%`);
+        console.log(`Windows:   ${parts.join(", ")} (limiting: ${quota.limitingWindow})`);
+      }
       if (quota.resetIn) console.log(`Reset in:  ${quota.resetIn}`);
       if (quota.hint) console.log(`Hint:      ${quota.hint}`);
     }
