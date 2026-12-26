@@ -150,4 +150,4 @@ Default cost estimates: `S = 5%`, `M = 12%`, `L = 25%` (customize in `.quotaharv
 
 ## License
 
-MIT
+[MIT](https://github.com/sharmao07/quotaharvest?tab=MIT-1-ov-file)
