@@ -26,8 +26,9 @@ quotaharvest status --json
 ```
 (If `source` is `manual-required`, ask the user once for `--remaining-pct` or read the harness meter if available.)
 
-### Step 2: Pick the Highest-Value Task That Fits
+### Step 2: Plan the Session & Pick the Highest-Value Task That Fits
 ```bash
+quotaharvest plan --json
 quotaharvest next --json
 ```
 Act based on `mode`:

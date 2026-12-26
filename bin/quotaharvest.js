@@ -19,8 +19,8 @@ import {
   isWorkingTreeClean,
   slugify,
 } from "../lib/sandbox.js";
-import { loadBacklogTasks, markTaskDone, pickNextTask } from "../lib/scheduler.js";
-import { formatScoutMarkdown, scoutRepo } from "../lib/scout.js";
+import { loadBacklogTasks, markTaskDone, pickNextTask, planSession } from "../lib/scheduler.js";
+import { dedupeSuggestions, formatScoutMarkdown, scoutRepo } from "../lib/scout.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_SRC = path.resolve(__dirname, "..", "skill", "SKILL.md");
@@ -64,16 +64,17 @@ function hasCommand(cmd) {
 }
 
 function printHelp() {
-  console.log(`QuotaHarvest v1.2.0 — Turn expiring AI quota into clean morning deliverables.
+  console.log(`QuotaHarvest v1.3.0 — Turn expiring AI quota into clean morning deliverables.
 
 Usage:
   quotaharvest init [--skill-dir PATH]
   quotaharvest doctor [--json]
-  quotaharvest status [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reset-in STR] [--json]
-  quotaharvest next [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--file PATH] [--json]
+  quotaharvest status [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--reset-in STR] [--json]
+  quotaharvest next [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--file PATH] [--json]
+  quotaharvest plan [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--file PATH] [--json]
   quotaharvest scout [--limit N] [--append] [--json]
   quotaharvest sandbox --slug NAME [--json]
-  quotaharvest discard [--branch NAME] [--to main] [--json]
+  quotaharvest discard [--branch NAME] [--to main] [--clean-untracked] [--json]
   quotaharvest record --title STR --status kept|discarded|wrapped [--cost N] [--task-id FILE:LINE] [--branch NAME] [--note STR] [--json]
   quotaharvest harvest [--out PATH] [--remaining-pct N] [--json]
 `);
@@ -154,21 +155,38 @@ function main() {
 
   if (command === "scout") {
     const limit = Math.max(1, Math.min(30, Number(flags.limit ?? 8)));
-    const suggestions = scoutRepo(cwd, limit);
+    const rawSuggestions = scoutRepo(cwd, limit);
+    const ideasPath = path.join(cwd, "IDEAS.md");
+    const existing = fs.existsSync(ideasPath) ? fs.readFileSync(ideasPath, "utf8") : "";
+    const suggestions = flags.append
+      ? dedupeSuggestions(rawSuggestions, existing)
+      : rawSuggestions;
+    const skippedDuplicates = rawSuggestions.length - suggestions.length;
     const md = formatScoutMarkdown(suggestions);
     if (flags.append && suggestions.length > 0) {
-      const ideasPath = path.join(cwd, "IDEAS.md");
-      const prefix = fs.existsSync(ideasPath) ? "\n" : "# Ideas Backlog (QuotaHarvest)\n\n";
+      const prefix = existing ? "\n" : "# Ideas Backlog (QuotaHarvest)\n\n";
       fs.appendFileSync(ideasPath, `${prefix}${md}\n`, "utf8");
     }
     if (asJson) {
-      out({ count: suggestions.length, appended: Boolean(flags.append), suggestions }, true);
+      out(
+        { count: suggestions.length, skippedDuplicates, appended: Boolean(flags.append), suggestions },
+        true
+      );
     } else if (suggestions.length === 0) {
-      console.log("No obvious TODO/test/large-file suggestions found.");
+      console.log(
+        skippedDuplicates > 0
+          ? `All ${skippedDuplicates} scouted task(s) already exist in IDEAS.md.`
+          : "No obvious TODO/test/large-file suggestions found."
+      );
     } else {
       console.log(`Found ${suggestions.length} scouted task(s):`);
       console.log(md);
-      if (flags.append) console.log("\nAppended to IDEAS.md.");
+      if (flags.append) {
+        console.log(
+          `\nAppended ${suggestions.length} new task(s) to IDEAS.md` +
+            (skippedDuplicates > 0 ? ` (${skippedDuplicates} duplicate(s) skipped).` : ".")
+        );
+      }
     }
     return;
   }
@@ -181,6 +199,7 @@ function main() {
     cliFiveHourPct: flags["five-hour-pct"],
     cliWeeklyReset: flags["weekly-reset"],
     cliFiveHourReset: flags["five-hour-reset"],
+    cliReservePct: flags["reserve-pct"],
   });
 
   if (command === "status") {
@@ -206,7 +225,11 @@ function main() {
 
   if (command === "next") {
     const tasks = loadBacklogTasks(cwd, config, flags.file ? String(flags.file) : undefined);
-    const decision = pickNextTask(tasks, quota);
+    const ledger = loadLedger(cwd);
+    const decision = pickNextTask(tasks, quota, {
+      maxFailures: config.maxFailures,
+      ledgerEntries: ledger.entries,
+    });
     const payload = { quota, ...decision };
     if (asJson) {
       out(payload, true);
@@ -219,8 +242,39 @@ function main() {
       }
       console.log(`Why:  ${decision.reason}`);
       if (decision.skipped?.length > 0) {
-        console.log(`Skipped (${decision.skipped.length} too large for remaining budget):`);
+        console.log(`Skipped (${decision.skipped.length}):`);
         for (const s of decision.skipped.slice(0, 5)) {
+          console.log(`  - ${s.title} (${s.reason})`);
+        }
+      }
+    }
+    return;
+  }
+
+  if (command === "plan") {
+    const tasks = loadBacklogTasks(cwd, config, flags.file ? String(flags.file) : undefined);
+    const ledger = loadLedger(cwd);
+    const plan = planSession(tasks, quota, {
+      maxFailures: config.maxFailures,
+      ledgerEntries: ledger.entries,
+    });
+    const payload = { quota, ...plan };
+    if (asJson) {
+      out(payload, true);
+    } else {
+      console.log(
+        `Mode: ${plan.mode} | Usable budget: ${plan.usablePct}% | Packed: ~${plan.totalCostPct}% (value ${plan.totalValue}, headroom ${plan.remainingHeadroomPct}%)`
+      );
+      console.log(`Why:  ${plan.reason}`);
+      if (plan.planned.length > 0) {
+        console.log("Session Plan:");
+        plan.planned.forEach((t, idx) => {
+          console.log(`  ${idx + 1}. [${t.size}, v${t.value}, ~${t.estCostPct}%] ${t.title} (${t.id})`);
+        });
+      }
+      if (plan.skipped.length > 0) {
+        console.log(`Skipped (${plan.skipped.length}):`);
+        for (const s of plan.skipped.slice(0, 5)) {
           console.log(`  - ${s.title} (${s.reason})`);
         }
       }
@@ -245,8 +299,9 @@ function main() {
   if (command === "discard") {
     const res = discardSandboxBranch({
       branch: flags.branch ? String(flags.branch) : undefined,
-      fallbackBranch: String(flags.to ?? "main"),
+      fallbackBranch: flags.to ? String(flags.to) : undefined,
       prefix: config.branchPrefix,
+      cleanUntracked: Boolean(flags["clean-untracked"]),
       cwd,
     });
     if (asJson) {

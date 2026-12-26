@@ -6,9 +6,17 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { computeMode, detectQuota } from "../lib/quota.js";
-import { DEFAULT_CONFIG } from "../lib/config.js";
-import { markTaskDone, parseTasksFromMarkdown, pickNextTask } from "../lib/scheduler.js";
-import { scoutRepo } from "../lib/scout.js";
+import { DEFAULT_CONFIG, loadConfig, loadLedger, saveConfig, saveLedger } from "../lib/config.js";
+import { renderHarvestReport } from "../lib/report.js";
+import { createSandboxBranch, currentBranch, discardSandboxBranch, isWorkingTreeClean, slugify } from "../lib/sandbox.js";
+import {
+  countTrailingFailures,
+  markTaskDone,
+  parseTasksFromMarkdown,
+  pickNextTask,
+  planSession,
+} from "../lib/scheduler.js";
+import { dedupeSuggestions, scoutRepo } from "../lib/scout.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.resolve(__dirname, "..", "bin", "quotaharvest.js");
@@ -19,6 +27,42 @@ test("computeMode handles HARVEST, WRAP_UP, STOP, and UNKNOWN", () => {
   assert.equal(computeMode(4, 10), "WRAP_UP");
   assert.equal(computeMode(0, 10), "STOP");
   assert.equal(computeMode(null, 10), "UNKNOWN");
+});
+
+test("detectQuota rejects invalid non-numeric inputs safely without NaN", () => {
+  const q1 = detectQuota({ config: DEFAULT_CONFIG, cliRemainingPct: "abc" });
+  assert.equal(q1.mode, "UNKNOWN");
+  assert.equal(q1.source, "invalid-input");
+  assert.equal(q1.remainingPct, null);
+
+  const q2 = detectQuota({ config: DEFAULT_CONFIG, cliWeeklyPct: "oops", cliFiveHourPct: 50 });
+  assert.equal(q2.mode, "UNKNOWN");
+  assert.equal(q2.source, "invalid-input");
+});
+
+test("detectQuota honors --reserve-pct override", () => {
+  const q = detectQuota({ config: DEFAULT_CONFIG, cliRemainingPct: 20, cliReservePct: 5 });
+  assert.equal(q.reservePct, 5);
+  assert.equal(q.usablePct, 15);
+  assert.equal(q.mode, "HARVEST");
+});
+
+test("config and ledger load/save merge defaults cleanly", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qh-cfg-"));
+  try {
+    const def = loadConfig(tmp);
+    assert.equal(def.reservePct, 10);
+    saveConfig({ reservePct: 15, safety: { allowPush: false } }, tmp);
+    const loaded = loadConfig(tmp);
+    assert.equal(loaded.reservePct, 15);
+    assert.equal(loaded.safety.allowDeploy, false);
+
+    saveLedger({ entries: [{ title: "T1", status: "kept", costPct: 5 }] }, tmp);
+    const ledger = loadLedger(tmp);
+    assert.equal(ledger.entries.length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("scheduler skips oversized tasks and picks best value/cost fit", () => {
@@ -45,6 +89,44 @@ test("scheduler enters WRAP_UP when remaining quota is inside reserve", () => {
   const decision = pickNextTask(tasks, quota);
   assert.equal(decision.mode, "WRAP_UP");
   assert.equal(decision.chosen, null);
+  assert.match(decision.skipped[0].reason, /safe-landing reserve/);
+});
+
+test("scheduler circuit breaker trips after maxFailures consecutive discarded attempts", () => {
+  const tasks = parseTasksFromMarkdown("- [ ] Tiny fix [size:S] [value:5]", "TODO.md", DEFAULT_CONFIG.costEstimates);
+  const quota = detectQuota({ config: DEFAULT_CONFIG, cliRemainingPct: 60 });
+  const entries = [
+    { status: "kept" },
+    { status: "discarded" },
+    { status: "discarded" },
+    { status: "discarded" },
+  ];
+  assert.equal(countTrailingFailures(entries), 3);
+  const decision = pickNextTask(tasks, quota, { maxFailures: 3, ledgerEntries: entries });
+  assert.equal(decision.mode, "WRAP_UP");
+  assert.equal(decision.circuitBreakerTripped, true);
+  assert.match(decision.reason, /Circuit breaker tripped/);
+});
+
+test("planSession uses exact 0/1 knapsack to pack maximum value inside budget", () => {
+  const md = `
+- [ ] Small A [size:S] [value:4]
+- [ ] Small B [size:S] [value:5]
+- [ ] Medium A [size:M] [value:5]
+- [ ] Medium B [size:M] [value:4]
+- [ ] Huge task [size:L] [value:5]
+`;
+  // 34% remaining - 10% reserve = 24% usable budget
+  // Optimal pack inside 24%: Small A(5,v4) + Small B(5,v5) + Medium A(12,v5) = 22%, v14 (2% headroom)
+  const tasks = parseTasksFromMarkdown(md, "TODO.md", DEFAULT_CONFIG.costEstimates);
+  const quota = detectQuota({ config: DEFAULT_CONFIG, cliRemainingPct: 34 });
+  const plan = planSession(tasks, quota);
+  assert.equal(plan.mode, "HARVEST");
+  assert.equal(plan.totalCostPct, 22);
+  assert.equal(plan.totalValue, 14);
+  assert.equal(plan.remainingHeadroomPct, 2);
+  assert.equal(plan.planned.length, 3);
+  assert.ok(plan.skipped.some((s) => s.title === "Huge task"));
 });
 
 test("scheduler enters SCOUT mode when backlog is empty with usable quota", () => {
@@ -67,7 +149,7 @@ test("markTaskDone checks off the target markdown task line", () => {
   }
 });
 
-test("scoutRepo finds TODO comments and missing test files", () => {
+test("scoutRepo finds TODO comments, missing tests, and dedupeSuggestions avoids repeats", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qh-scout-"));
   try {
     const src = Array.from({ length: 30 }, (_, i) =>
@@ -77,9 +159,67 @@ test("scoutRepo finds TODO comments and missing test files", () => {
     const found = scoutRepo(tmp, 10);
     assert.ok(found.some((s) => s.type === "todo" && s.title.includes("FIXME")));
     assert.ok(found.some((s) => s.type === "missing-test" && s.file === "billing.js"));
+
+    const existing = `- [ ] Add unit tests for billing.js [size:S] [value:4]\n`;
+    const deduped = dedupeSuggestions(found, existing);
+    assert.equal(deduped.length, found.length - 1);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("sandbox create & discard work cleanly on a real git repo and protect main", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qh-git-"));
+  try {
+    execFileSync("git", ["init", "-b", "main"], { cwd: tmp, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "sharmao07"], { cwd: tmp });
+    execFileSync("git", ["config", "user.email", "164751031+sharmao07@users.noreply.github.com"], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, "a.txt"), "hello\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: tmp });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: tmp, stdio: "ignore" });
+
+    assert.equal(slugify("Add Auth Tests!!"), "add-auth-tests");
+    assert.equal(isWorkingTreeClean(tmp), true);
+
+    const refused = discardSandboxBranch({ branch: "main", cwd: tmp });
+    assert.equal(refused.ok, false);
+    assert.match(refused.reason, /Refusing to delete/);
+
+    const created = createSandboxBranch("Bad Attempt", "harvest/", tmp);
+    assert.equal(created.ok, true);
+    assert.equal(currentBranch(tmp), "harvest/bad-attempt");
+
+    fs.writeFileSync(path.join(tmp, "a.txt"), "broken\n", "utf8");
+    fs.writeFileSync(path.join(tmp, "scratch.tmp"), "junk\n", "utf8");
+    assert.equal(isWorkingTreeClean(tmp), false);
+
+    const discarded = discardSandboxBranch({ cleanUntracked: true, cwd: tmp });
+    assert.equal(discarded.ok, true);
+    assert.equal(discarded.returnedTo, "main");
+    assert.equal(currentBranch(tmp), "main");
+    assert.equal(fs.readFileSync(path.join(tmp, "a.txt"), "utf8"), "hello\n");
+    assert.equal(fs.existsSync(path.join(tmp, "scratch.tmp")), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("renderHarvestReport formats kept, discarded, and wrapped sections", () => {
+  const md = renderHarvestReport({
+    ledger: {
+      entries: [
+        { title: "Add tests", status: "kept", costPct: 5, branch: "harvest/tests", note: "ok" },
+        { title: "Bad idea", status: "discarded", costPct: 12, note: "failed lint" },
+        { title: "Big task", status: "wrapped", costPct: 0, note: "inside reserve" },
+      ],
+    },
+    config: DEFAULT_CONFIG,
+    quota: { remainingPct: 8, mode: "WRAP_UP" },
+  });
+  assert.match(md, /Kept \(ready to review\):\*\* 1/);
+  assert.match(md, /Discarded \(failed\/oversized\):\*\* 1/);
+  assert.match(md, /Wrapped cleanly:\*\* 1/);
+  assert.match(md, /~17%/);
 });
 
 test("dual-window quota picks the tighter (binding) limit", () => {
@@ -109,14 +249,37 @@ test("dual-window quota picks the tighter (binding) limit", () => {
   assert.equal(q2.mode, "WRAP_UP");
 });
 
-test("CLI init -> doctor -> next -> record(--task-id) -> harvest end-to-end", () => {
+test("CLI init -> doctor -> scout(dedupe) -> plan -> next -> record(--task-id) -> harvest end-to-end", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qh-test-"));
   try {
+    fs.writeFileSync(
+      path.join(tmp, "worker.js"),
+      Array.from({ length: 30 }, (_, i) => `export const x${i} = ${i};`).join("\n"),
+      "utf8"
+    );
+
     execFileSync("node", [CLI, "init", "--json"], { cwd: tmp });
     const doc = JSON.parse(execFileSync("node", [CLI, "doctor", "--json"], { cwd: tmp, encoding: "utf8" }));
     assert.equal(doc.nodeSupported, true);
     assert.equal(doc.configPresent, true);
     assert.equal(doc.safety.allowPush, false);
+
+    // First scout appends worker.js; second scout skips duplicate
+    const s1 = JSON.parse(execFileSync("node", [CLI, "scout", "--append", "--json"], { cwd: tmp, encoding: "utf8" }));
+    assert.equal(s1.count, 1);
+    const s2 = JSON.parse(execFileSync("node", [CLI, "scout", "--append", "--json"], { cwd: tmp, encoding: "utf8" }));
+    assert.equal(s2.count, 0);
+    assert.equal(s2.skippedDuplicates, 1);
+
+    const planOut = JSON.parse(
+      execFileSync("node", [CLI, "plan", "--weekly-pct", "48", "--five-hour-pct", "65", "--json"], {
+        cwd: tmp,
+        encoding: "utf8",
+      })
+    );
+    assert.equal(planOut.mode, "HARVEST");
+    assert.equal(planOut.usablePct, 38);
+    assert.ok(planOut.planned.length >= 2);
 
     const nextOut = JSON.parse(
       execFileSync("node", [CLI, "next", "--remaining-pct", "35", "--json"], {

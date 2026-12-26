@@ -1,6 +1,6 @@
 {
   "name": "quotaharvest",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Turn expiring AI coding quota into clean, tested morning deliverables — never half-broken code.",
   "type": "module",
   "bin": {

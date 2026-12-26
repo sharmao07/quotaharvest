@@ -113,8 +113,9 @@ Every repo initialized with QuotaHarvest starts with strict read/branch guardrai
 - `allowDeploy: false` — never deploys to production.
 - `allowSpend: false` — never calls paid external APIs.
 - `isolatedBranchRequired: true` — every task runs on `harvest/*`, never directly on `main`.
-- `discard` refuses to delete any branch that does not start with `harvest/`.
-- `reservePct: 10` — reserves the last 10% for cleanup, tests, and `HARVEST.md`.
+- `discard` refuses to delete any branch that does not start with `harvest/` (and auto-detects `main` / `master`).
+- `maxFailures: 3` — enforced circuit breaker trips `WRAP_UP` automatically after 3 consecutive `discarded` attempts.
+- `reservePct: 10` — reserves the last 10% for cleanup, tests, and `HARVEST.md` (override with `--reserve-pct`).
 
 ---
 
@@ -140,9 +141,10 @@ Default cost estimates: `S = 5%`, `M = 12%`, `L = 25%` (customize in `.quotaharv
 | `doctor [--json]` | Preflight check for Node, config, git repo, clean tree, `ccusage`, and safety flags |
 | `status [--remaining-pct N] [--reset-in STR] [--json]` | Read quota and compute `HARVEST` / `WRAP_UP` / `STOP` / `UNKNOWN` |
 | `next [--remaining-pct N] [--file PATH] [--json]` | Pick the highest `value / cost` task that fits usable quota |
-| `scout [--limit N] [--append] [--json]` | Scan repo for `TODO`/`FIXME`, missing tests, and large files (`>= 400` lines) |
+| `plan [--remaining-pct N] [--file PATH] [--json]` | Pack the optimal multi-task session plan (0/1 knapsack) inside usable quota |
+| `scout [--limit N] [--append] [--json]` | Scan repo for `TODO`/`FIXME`, missing tests, and large files (`>= 400` lines; auto-dedupes on `--append`) |
 | `sandbox --slug NAME [--json]` | Switch to an isolated `harvest/<slug>` branch |
-| `discard [--branch NAME] [--to main] [--json]` | Safely discard a failed `harvest/*` branch and return to `main` |
+| `discard [--branch NAME] [--to main] [--clean-untracked] [--json]` | Safely discard a failed `harvest/*` branch and return to `main`/`master` |
 | `record --title STR --status ... [--task-id FILE:LINE]` | Log `kept`/`discarded`/`wrapped` result and auto-check task box |
 | `harvest [--out PATH] [--remaining-pct N] [--json]` | Write the morning `HARVEST.md` summary |
 
