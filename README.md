@@ -7,6 +7,8 @@
 [![Node >= 18](https://img.shields.io/badge/Node-%3E%3D18-339933.svg)](https://nodejs.org)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
 
+![QuotaHarvest demo: dual-window status, knapsack session plan, and WRAP_UP at 10%](./assets/demo.jpg)
+
 Every developer paying $20–$200/mo for AI coding tools watches 30–50% of their weekly or 5-hour quota **expire unused** on reset night.
 
 When people try to automate burning that leftover quota with a blind loop, the opposite disaster happens: **the agent starts a huge refactor at 9% left, crashes into the limit, and leaves broken uncommitted files on `main`.**
