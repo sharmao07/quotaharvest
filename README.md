@@ -6,6 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-lime.svg)](./LICENSE)
 [![Node >= 18](https://img.shields.io/badge/Node-%3E%3D18-339933.svg)](https://nodejs.org)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
+![Clones](https://img.shields.io/badge/clones-123-blue.svg)
 
 ![QuotaHarvest demo: dual-window status, knapsack session plan, and WRAP_UP at 10%](./assets/demo.jpg)
 
