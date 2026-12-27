@@ -51,9 +51,9 @@ jobs:
 
             const readmePath = "README.md";
             const readme = fs.readFileSync(readmePath, "utf8");
-            const badge = `![Clones](https://img.shields.io/badge/clones-${total}-blue.svg)`;
+            const badge = `https://img.shields.io/badge/clones-${total}-blue?style=for-the-badge&logo=git&logoColor=white`;
             const updated = readme.replace(
-              /!\[Clones\]\(https:\/\/img\.shields\.io\/badge\/clones-[0-9]+-blue\.svg\)/,
+              /https:\/\/img\.shields\.io\/badge\/clones-[0-9]+-blue(?:\.svg|\?style=for-the-badge[^"\s)]*)/,
               badge
             );
             if (updated !== readme) {
