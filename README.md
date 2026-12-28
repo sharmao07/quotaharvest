@@ -157,6 +157,49 @@ Default cost estimates: `S = 5%`, `M = 12%`, `L = 25%` (customize in `.quotaharv
 
 ---
 
+## FAQ
+
+Real questions from the [dev.to launch post discussion](https://dev.to/sharma07/how-i-stopped-my-coding-agent-from-leaving-broken-files-on-main-when-quota-runs-out-29fn/comments).
+
+### When `WRAP_UP` kicks in, does it commit partial work or leave it uncommitted?
+
+Neither half-done option. `WRAP_UP` is a mode signal (remaining quota hit the reserve, or nothing left fits), not an auto-commit. Per `skill/SKILL.md`, the agent stops starting new work, runs tests and cleanup, then:
+
+- **Green:** commits locally on the `harvest/*` branch and records `--status kept`.
+- **Red / stuck:** runs `quotaharvest discard --to main`, which resets tracked changes, returns to `main`, deletes the `harvest/*` branch, and records `--status discarded`.
+
+Then it writes `HARVEST.md`. Work ends up cleanly committed on its own branch or discarded — never half-broken on `main`. *(Asked by [@dot_phil](https://dev.to/dot_phil))*
+
+### How does it estimate a task's cost? Does it learn from past runs?
+
+Static in v1, not learned yet. Tag tasks in `TODO.md` / `IDEAS.md` with `[size:S|M|L]` (defaults `S = 5%`, `M = 12%`, `L = 25%`, changeable in `.quotaharvest/config.json`). Untagged tasks are guessed from keywords: "test" / "typo" / "fix" → S, "rewrite" / "migration" / "refactor all" → L, everything else → M.
+
+Learning from past runs is the obvious next upgrade — `.quotaharvest/ledger.json` already logs each task's recorded `costPct` — but v1 stays simple and predictable first. *(Asked by [@debashish_ghosal](https://dev.to/debashish_ghosal))*
+
+### Is the 10% reserve fixed? My test suite is slow.
+
+10% is only the default. Set `reservePct` per repo in `.quotaharvest/config.json`, or override per run with `--reserve-pct`. If your suite takes 20 minutes, bump the reserve up so there's always quota left to prove the work. Auto-sizing the reserve from measured test duration isn't in v1. *(Asked by [@metrabrief](https://dev.to/metrabrief))*
+
+### Does `HARVEST.md` end with the exact next command to run?
+
+Not yet — good suggestion, on the list for the next update. The plan is a copy-pasteable "Next command" block at the end (the exact `next` / `sandbox` command or remaining task ID) so the post-reset session doesn't have to re-scan the repo. *(Suggested by [@syedfahads](https://dev.to/syedfahads))*
+
+### Can a run ever land work directly on `main`?
+
+No. Every task runs on an isolated `harvest/<slug>` branch (`isolatedBranchRequired: true`), and `discard` refuses to delete any branch that doesn't start with `harvest/`. A loop that hits the wall mid-refactor strands the mess on its own branch; `main` stays untouched. *(Raised by [@kevinhall](https://dev.to/kevinhall))*
+
+### Cost can be estimated, but who decides a task's value? Won't it pack small unimportant tasks just to burn quota?
+
+You decide. Tag tasks with `[value:1-5]` alongside size; `plan` packs the combination with the highest total value that fits the usable budget, and `next` picks the best value-per-cost task. `TODO.md` and `IDEAS.md` items compete in the same pool — neither file automatically outranks the other, so put real priorities in the value tags.
+
+The filler risk is real if everything is tagged high value: the knapsack is only as honest as your tags. If a task wouldn't matter tomorrow, tag it low or leave it out — QuotaHarvest would rather leave quota unused inside the reserve than invent work. *(Asked by [@harlan_vibepier](https://dev.to/harlan_vibepier))*
+
+### Why stop early instead of running until the limit and rotating accounts?
+
+Running to the wall with account rotation and per-task worktrees works if you've built that supervisor yourself. QuotaHarvest is for the simpler setup: one account, no supervisor, and a guarantee that whatever quota remains gets spent on work that finishes cleanly — or not spent at all. Stopping early with green tests beats squeezing the last percent and starting the next session with cleanup.
+
+---
+
 ## License
 
 [MIT](https://github.com/sharmao07/quotaharvest?tab=MIT-1-ov-file)
