@@ -17,7 +17,7 @@ Every developer paying $20–$200/mo for AI coding tools watches 30–50% of the
 
 When people try to automate burning that leftover quota with a blind loop, the opposite disaster happens: **the agent starts a huge refactor at 9% left, crashes into the limit, and leaves broken uncommitted files on `main`.**
 
-**QuotaHarvest** is a zero-dependency Node CLI + universal `SKILL.md` that solves *both* problems at once.
+**QuotaHarvest** is a zero-dependency Node CLI + `SKILL.md` built primarily for **Claude Code + `ccusage`** that solves *both* problems at once. (Other agents work in manual `--remaining-pct` mode.)
 
 ---
 
@@ -28,14 +28,14 @@ QuotaHarvest **complements** usage viewers like `ccusage` and solves a different
 | Capability | [`ccusage`](https://github.com/ryoppippi/ccusage) | [`frankbria/ralph-claude-code`](https://github.com/frankbria/ralph-claude-code) / [`snarktank/ralph`](https://github.com/snarktank/ralph) | `work-until-limit` / sleep loops | **QuotaHarvest** |
 |---|:---:|:---:|:---:|:---:|
 | Reads quota / usage | ✅ (best raw analytics) | ❌ | Partial | ✅ (`ccusage` / dual-window `weekly` + `5h` / env / flag) |
-| **Packs optimal tasks inside remaining %** | ❌ | ❌ | ❌ | **✅ Exact 0/1 knapsack `plan` + `next`** |
+| **Packs tasks inside remaining %** | ❌ | ❌ | ❌ | **✅ Best-effort 0/1 knapsack `plan` + `next` (from your estimates)** |
 | **Stops early inside a safe reserve (`10%`)** | ❌ | ❌ | Pause/resume after hitting wall | **✅ Proactive `WRAP_UP` mode + 3-failure circuit breaker** |
 | **Scans your repo when backlog is empty** | ❌ | ❌ | ❌ | **✅ Zero-LLM `scout` (auto-dedupes `IDEAS.md`)** |
 | **Isolates every attempt off `main`** | ❌ | Optional / DIY | ❌ | **✅ Built-in `harvest/*` sandbox branches** |
 | **Safely discards failed branches** | ❌ | ❌ | ❌ | **✅ Built-in `discard` (refuses non-sandbox branches)** |
 | **Morning review summary (`HARVEST.md`)** | ❌ | ❌ | ❌ | **✅ Auto-generated kept / discarded / cost report** |
 | **Auto-checks completed tasks in `TODO.md`** | ❌ | Manual | ❌ | **✅ `--task-id FILE:LINE`** |
-| **Works across agents (Claude Code, Codex, Gemini CLI, Antigravity)** | Claude/Codex logs | Shell / plugin | Mostly Claude Code | **✅ Universal `SKILL.md` + JSON CLI** |
+| **Primary agent path** | Claude/Codex logs | Shell / plugin | Mostly Claude Code | **✅ Claude Code + `ccusage` (others via manual `--remaining-pct`)** |
 | **Runtime dependencies** | npm package | Bash / plugin | Registry skill | **0 (pure Node >= 18)** |
 
 ### In One Line Each
@@ -71,24 +71,25 @@ QuotaHarvest **complements** usage viewers like `ccusage` and solves a different
 
 ## Quick Start (30 Seconds)
 
+Primary path: **Claude Code + [`ccusage`](https://github.com/ryoppippi/ccusage)**.
+
 ```bash
-git clone https://github.com/sharmao07/quotaharvest.git
-cd quotaharvest
+# Once published on npm (or run `node /path/to/quotaharvest/bin/quotaharvest.js` from a clone):
 
 # 1. Initialize in any repo (creates .quotaharvest/config.json, IDEAS.md, and installs SKILL.md)
-node /path/to/quotaharvest/bin/quotaharvest.js init --skill-dir ~/.agents/skills
+npx quotaharvest init --skill-dir ~/.claude/skills
 
 # 2. Check environment, git status, ccusage availability, and safety flags
-node /path/to/quotaharvest/bin/quotaharvest.js doctor
+npx quotaharvest doctor
 
-# 3. Check quota & operating mode (auto-detects ccusage, single %, or dual weekly + 5h windows)
-node /path/to/quotaharvest/bin/quotaharvest.js status --weekly-pct 48 --weekly-reset "2d 5h" --five-hour-pct 65 --five-hour-reset "16m"
+# 3. Check quota & operating mode (reads ccusage automatically, or pass --weekly-pct / --five-hour-pct)
+npx quotaharvest status
 
 # 4. Scan repo for real TODO/FIXME items, missing unit tests, and oversized files
-node /path/to/quotaharvest/bin/quotaharvest.js scout --limit 5 --append
+npx quotaharvest scout --limit 5 --append
 
-# 5. Pick the best task that actually fits inside usable quota
-node /path/to/quotaharvest/bin/quotaharvest.js next --remaining-pct 35
+# 5. Pick the best task that fits inside usable quota
+npx quotaharvest next
 ```
 
 ### Example Output (`next --remaining-pct 20`)
@@ -104,11 +105,13 @@ Skipped (2 too large for remaining budget):
 
 ---
 
-## Using With Any AI Agent
+## Using With Claude Code
 
-After installing `skill/SKILL.md`, tell your agent:
+After installing `skill/SKILL.md` into `~/.claude/skills`, tell Claude Code:
 
-> *"Use the `quotaharvest` skill. I have 35% quota left and it resets tomorrow. Run `scout`, pick tasks that fit, build each in an isolated `harvest/*` branch, verify tests, and leave me `HARVEST.md`."*
+> *"Use the `quotaharvest` skill. Check my `ccusage` quota, run `scout`, pick tasks that fit, build each in an isolated `harvest/*` branch, verify tests, log actual quota with `--actual-cost`, and leave me `HARVEST.md`."*
+
+Using another agent (Codex, Gemini CLI, Antigravity)? Pass `--remaining-pct <N>` explicitly in manual mode.
 
 ---
 
@@ -148,11 +151,11 @@ Default cost estimates: `S = 5%`, `M = 12%`, `L = 25%` (customize in `.quotaharv
 | `doctor [--json]` | Preflight check for Node, config, git repo, clean tree, `ccusage`, and safety flags |
 | `status [--remaining-pct N] [--reset-in STR] [--json]` | Read quota and compute `HARVEST` / `WRAP_UP` / `STOP` / `UNKNOWN` |
 | `next [--remaining-pct N] [--file PATH] [--json]` | Pick the highest `value / cost` task that fits usable quota |
-| `plan [--remaining-pct N] [--file PATH] [--json]` | Pack the optimal multi-task session plan (0/1 knapsack) inside usable quota |
+| `plan [--remaining-pct N] [--file PATH] [--json]` | Best-effort session plan (0/1 knapsack from your size/value estimates) inside usable quota |
 | `scout [--limit N] [--append] [--json]` | Scan repo for `TODO`/`FIXME`, missing tests, and large files (`>= 400` lines; auto-dedupes on `--append`) |
 | `sandbox --slug NAME [--json]` | Switch to an isolated `harvest/<slug>` branch |
 | `discard [--branch NAME] [--to main] [--clean-untracked] [--json]` | Safely discard a failed `harvest/*` branch and return to `main`/`master` |
-| `record --title STR --status ... [--task-id FILE:LINE]` | Log `kept`/`discarded`/`wrapped` result and auto-check task box |
+| `record --title STR --status ... [--cost N] [--actual-cost N] [--size S\|M\|L] [--task-id FILE:LINE]` | Log `kept`/`discarded`/`wrapped` result, track actual vs estimated quota to calibrate `S/M/L`, and auto-check task box |
 | `harvest [--out PATH] [--remaining-pct N] [--json]` | Write the morning `HARVEST.md` summary |
 
 ---

@@ -21,11 +21,19 @@
   "keywords": [
     "ai-agents",
     "claude-code",
-    "codex",
+    "ccusage",
     "quota",
     "skill",
-    "automation",
-    "ralph-loop"
+    "automation"
   ],
+  "author": "sharmao07",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sharmao07/quotaharvest.git"
+  },
+  "homepage": "https://github.com/sharmao07/quotaharvest#readme",
+  "bugs": {
+    "url": "https://github.com/sharmao07/quotaharvest/issues"
+  },
   "license": "MIT"
 }
