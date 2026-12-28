@@ -302,6 +302,10 @@ test("CLI init -> doctor -> scout(dedupe) -> plan -> next -> record(--task-id) -
           "kept",
           "--cost",
           String(nextOut.chosen.estCostPct),
+          "--actual-cost",
+          "4.5",
+          "--size",
+          "S",
           "--task-id",
           nextOut.chosen.id,
           "--branch",
@@ -314,12 +318,15 @@ test("CLI init -> doctor -> scout(dedupe) -> plan -> next -> record(--task-id) -
       )
     );
     assert.equal(rec.marked.ok, true);
+    assert.equal(rec.entry.actualCostPct, 4.5);
+    assert.equal(rec.entry.size, "S");
 
     execFileSync("node", [CLI, "harvest", "--remaining-pct", "8", "--out", "HARVEST.md"], {
       cwd: tmp,
     });
     const report = fs.readFileSync(path.join(tmp, "HARVEST.md"), "utf8");
     assert.match(report, /Kept \(ready to review\):\*\* 1/);
+    assert.match(report, /4\.5% actual/);
     assert.match(report, /harvest\/core-tests/);
     assert.match(report, /All tests green/);
   } finally {

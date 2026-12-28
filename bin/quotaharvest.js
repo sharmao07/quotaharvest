@@ -319,16 +319,20 @@ function main() {
     const title = String(flags.title ?? "").trim();
     const status = String(flags.status ?? "kept");
     if (!title || !["kept", "discarded", "wrapped"].includes(status)) {
-      console.error("Usage: quotaharvest record --title STR --status kept|discarded|wrapped [--cost N] [--task-id FILE:LINE] [--branch NAME] [--note STR]");
+      console.error("Usage: quotaharvest record --title STR --status kept|discarded|wrapped [--cost N] [--actual-cost N] [--size S|M|L] [--task-id FILE:LINE] [--branch NAME] [--note STR]");
       process.exit(1);
     }
     const ledger = loadLedger(cwd);
+    const hasActual = flags["actual-cost"] !== undefined;
+    const size = flags.size ? String(flags.size).toUpperCase() : null;
     const entry = {
       id: `${Date.now()}-${slugify(title).slice(0, 16)}`,
       timestamp: new Date().toISOString(),
       title,
       status,
       costPct: Number(flags.cost ?? 0),
+      actualCostPct: hasActual ? Number(flags["actual-cost"]) : null,
+      size: size && ["S", "M", "L"].includes(size) ? size : null,
       branch: flags.branch ? String(flags.branch) : currentBranch(cwd),
       note: flags.note ? String(flags.note) : "",
     };
@@ -343,7 +347,8 @@ function main() {
     if (asJson) {
       out({ ok: true, entry, marked }, true);
     } else {
-      console.log(`Recorded [${entry.status}] ${entry.title} (~${entry.costPct}%)`);
+      const actualLabel = entry.actualCostPct !== null ? `, actual ${entry.actualCostPct}%` : "";
+      console.log(`Recorded [${entry.status}] ${entry.title} (~${entry.costPct}% est${actualLabel})`);
       if (marked?.ok) console.log(`Marked done: ${marked.file}:${marked.line}`);
     }
     return;
