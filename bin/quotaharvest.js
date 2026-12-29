@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import {
   DEFAULT_CONFIG,
+  calibrateCostEstimates,
   loadConfig,
   loadLedger,
   saveConfig,
@@ -18,6 +19,7 @@ import {
   isGitRepo,
   isWorkingTreeClean,
   slugify,
+  validateRepoHealth,
 } from "../lib/sandbox.js";
 import { loadBacklogTasks, markTaskDone, pickNextTask, planSession } from "../lib/scheduler.js";
 import { dedupeSuggestions, formatScoutMarkdown, scoutRepo } from "../lib/scout.js";
@@ -69,14 +71,14 @@ function printHelp() {
 Usage:
   quotaharvest init [--skill-dir PATH]
   quotaharvest doctor [--json]
-  quotaharvest status [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--reset-in STR] [--json]
-  quotaharvest next [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--file PATH] [--json]
-  quotaharvest plan [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--file PATH] [--json]
+  quotaharvest status [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--test-minutes N] [--reset-in STR] [--json]
+  quotaharvest next [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--test-minutes N] [--min-value N] [--file PATH] [--json]
+  quotaharvest plan [--remaining-pct N | --weekly-pct N --five-hour-pct N] [--reserve-pct N] [--test-minutes N] [--min-value N] [--file PATH] [--json]
   quotaharvest scout [--limit N] [--append] [--json]
-  quotaharvest sandbox --slug NAME [--json]
+  quotaharvest sandbox --slug NAME [--worktree] [--json]
   quotaharvest discard [--branch NAME] [--to main] [--clean-untracked] [--json]
-  quotaharvest record --title STR --status kept|discarded|wrapped [--cost N] [--task-id FILE:LINE] [--branch NAME] [--note STR] [--json]
-  quotaharvest harvest [--out PATH] [--remaining-pct N] [--json]
+  quotaharvest record --title STR --status kept|discarded|wrapped [--cost N] [--actual-cost N] [--size S|M|L] [--task-id FILE:LINE] [--branch NAME] [--note STR] [--json]
+  quotaharvest harvest [--out PATH] [--remaining-pct N] [--test-minutes N] [--min-value N] [--json]
 `);
 }
 
@@ -200,6 +202,7 @@ function main() {
     cliWeeklyReset: flags["weekly-reset"],
     cliFiveHourReset: flags["five-hour-reset"],
     cliReservePct: flags["reserve-pct"],
+    cliTestMinutes: flags["test-minutes"],
   });
 
   if (command === "status") {
@@ -224,13 +227,16 @@ function main() {
   }
 
   if (command === "next") {
-    const tasks = loadBacklogTasks(cwd, config, flags.file ? String(flags.file) : undefined);
     const ledger = loadLedger(cwd);
+    const { costEstimates, learned } = calibrateCostEstimates(ledger.entries, config.costEstimates);
+    const tasks = loadBacklogTasks(cwd, config, flags.file ? String(flags.file) : undefined, costEstimates);
+    const minValue = flags["min-value"] !== undefined ? Number(flags["min-value"]) : config.minValue;
     const decision = pickNextTask(tasks, quota, {
       maxFailures: config.maxFailures,
       ledgerEntries: ledger.entries,
+      minValue,
     });
-    const payload = { quota, ...decision };
+    const payload = { quota, calibratedCosts: learned, ...decision };
     if (asJson) {
       out(payload, true);
     } else {
@@ -252,13 +258,16 @@ function main() {
   }
 
   if (command === "plan") {
-    const tasks = loadBacklogTasks(cwd, config, flags.file ? String(flags.file) : undefined);
     const ledger = loadLedger(cwd);
+    const { costEstimates, learned } = calibrateCostEstimates(ledger.entries, config.costEstimates);
+    const tasks = loadBacklogTasks(cwd, config, flags.file ? String(flags.file) : undefined, costEstimates);
+    const minValue = flags["min-value"] !== undefined ? Number(flags["min-value"]) : config.minValue;
     const plan = planSession(tasks, quota, {
       maxFailures: config.maxFailures,
       ledgerEntries: ledger.entries,
+      minValue,
     });
-    const payload = { quota, ...plan };
+    const payload = { quota, calibratedCosts: learned, ...plan };
     if (asJson) {
       out(payload, true);
     } else {
@@ -284,11 +293,17 @@ function main() {
 
   if (command === "sandbox") {
     const slug = String(flags.slug ?? "task");
-    const res = createSandboxBranch(slug, config.branchPrefix, cwd);
+    const res = createSandboxBranch(slug, config.branchPrefix, cwd, {
+      worktree: Boolean(flags.worktree),
+    });
     if (asJson) {
       out(res, true);
     } else if (res.ok) {
-      console.log(`Created isolated sandbox branch: ${res.branch}`);
+      console.log(
+        res.worktreePath
+          ? `Created isolated worktree branch: ${res.branch} (${res.worktreePath})`
+          : `Created isolated sandbox branch: ${res.branch}`
+      );
     } else {
       console.error(`Sandbox failed: ${res.reason}`);
       process.exit(1);
@@ -356,10 +371,33 @@ function main() {
 
   if (command === "harvest") {
     const ledger = loadLedger(cwd);
+    const { costEstimates } = calibrateCostEstimates(ledger.entries, config.costEstimates);
+    const tasks = loadBacklogTasks(cwd, config, undefined, costEstimates);
+    const minValue = flags["min-value"] !== undefined ? Number(flags["min-value"]) : config.minValue;
+    const decision = pickNextTask(tasks, quota, {
+      maxFailures: config.maxFailures,
+      ledgerEntries: ledger.entries,
+      minValue,
+    });
+    const repoHealth = validateRepoHealth(cwd);
+    const nextCommand = decision.chosen
+      ? `quotaharvest sandbox --slug "${slugify(decision.chosen.title)}"`
+      : decision.mode === "SCOUT"
+        ? "quotaharvest scout --limit 5 --append"
+        : "quotaharvest next";
     const outFile = String(flags.out ?? config.reportFile ?? "HARVEST.md");
-    const written = writeHarvestReport({ outFile, ledger, config, quota, cwd });
+    const written = writeHarvestReport({
+      outFile,
+      ledger,
+      config,
+      quota,
+      deferred: decision.skipped ?? [],
+      repoHealth,
+      nextCommand,
+      cwd,
+    });
     if (asJson) {
-      out({ ok: true, path: written.path, entries: ledger.entries.length }, true);
+      out({ ok: true, path: written.path, entries: ledger.entries.length, repoHealth, nextCommand }, true);
     } else {
       console.log(`Wrote morning report to ${written.path} (${ledger.entries.length} entries)`);
     }

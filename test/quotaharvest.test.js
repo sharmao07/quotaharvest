@@ -6,9 +6,23 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { computeMode, detectQuota } from "../lib/quota.js";
-import { DEFAULT_CONFIG, loadConfig, loadLedger, saveConfig, saveLedger } from "../lib/config.js";
+import {
+  DEFAULT_CONFIG,
+  calibrateCostEstimates,
+  loadConfig,
+  loadLedger,
+  saveConfig,
+  saveLedger,
+} from "../lib/config.js";
 import { renderHarvestReport } from "../lib/report.js";
-import { createSandboxBranch, currentBranch, discardSandboxBranch, isWorkingTreeClean, slugify } from "../lib/sandbox.js";
+import {
+  createSandboxBranch,
+  currentBranch,
+  discardSandboxBranch,
+  isWorkingTreeClean,
+  slugify,
+  validateRepoHealth,
+} from "../lib/sandbox.js";
 import {
   countTrailingFailures,
   markTaskDone,
@@ -329,6 +343,103 @@ test("CLI init -> doctor -> scout(dedupe) -> plan -> next -> record(--task-id) -
     assert.match(report, /4\.5% actual/);
     assert.match(report, /harvest\/core-tests/);
     assert.match(report, /All tests green/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("calibrateCostEstimates learns average actual cost per size", () => {
+  const { costEstimates, learned } = calibrateCostEstimates([
+    { size: "S", actualCostPct: 3 },
+    { size: "S", actualCostPct: 5 },
+    { size: "M", actualCostPct: 14 },
+    { size: "L", actualCostPct: null },
+  ]);
+  assert.equal(costEstimates.S, 4);
+  assert.equal(costEstimates.M, 14);
+  assert.equal(costEstimates.L, DEFAULT_CONFIG.costEstimates.L);
+  assert.equal(learned.S.samples, 2);
+  assert.equal(learned.M.samples, 1);
+  assert.equal(learned.L, undefined);
+});
+
+test("detectQuota scales reserve with cliTestMinutes unless --reserve-pct overrides", () => {
+  const q1 = detectQuota({ config: DEFAULT_CONFIG, cliRemainingPct: 30, cliTestMinutes: 20 });
+  assert.equal(q1.reservePct, 20);
+  assert.equal(q1.usablePct, 10);
+
+  const q2 = detectQuota({
+    config: DEFAULT_CONFIG,
+    cliRemainingPct: 30,
+    cliTestMinutes: 20,
+    cliReservePct: 12,
+  });
+  assert.equal(q2.reservePct, 12);
+  assert.equal(q2.usablePct, 18);
+});
+
+test("pickNextTask prefers TODO tier over IDEAS tier and enforces minValue floor", () => {
+  const tasks = [
+    { id: "IDEAS.md:1", title: "Low idea", size: "S", value: 2, estCostPct: 5, score: 0.4, priorityTier: 1 },
+    { id: "IDEAS.md:2", title: "High idea", size: "S", value: 5, estCostPct: 5, score: 1.0, priorityTier: 1 },
+    { id: "TODO.md:1", title: "Todo item", size: "S", value: 3, estCostPct: 5, score: 0.6, priorityTier: 0 },
+  ];
+  const quota = { mode: "HARVEST", remainingPct: 30, usablePct: 20, reservePct: 10 };
+  const picked = pickNextTask(tasks, quota, { minValue: 3 });
+  assert.equal(picked.chosen.id, "TODO.md:1");
+  assert.equal(picked.skipped.some((s) => s.id === "IDEAS.md:1"), true);
+
+  const blocked = pickNextTask([tasks[0]], quota, { minValue: 4 });
+  assert.equal(blocked.mode, "WRAP_UP");
+  assert.equal(blocked.chosen, null);
+});
+
+test("renderHarvestReport includes deferred, recovery check, and next command", () => {
+  const md = renderHarvestReport({
+    ledger: { entries: [] },
+    config: DEFAULT_CONFIG,
+    quota: { remainingPct: 10, mode: "WRAP_UP" },
+    deferred: [{ title: "Big refactor", reason: "needs ~25% > 0% usable" }],
+    repoHealth: {
+      gitRepo: true,
+      branch: "main",
+      onProtectedBranch: true,
+      workingTreeClean: true,
+      dirtyCount: 0,
+    },
+    nextCommand: 'quotaharvest sandbox --slug "add-tests"',
+  });
+  assert.match(md, /## Deferred \/ Skipped Tasks/);
+  assert.match(md, /Big refactor/);
+  assert.match(md, /## Recovery Check/);
+  assert.match(md, /Protected branch clean:\*\* yes/);
+  assert.match(md, /## Next Command/);
+  assert.match(md, /quotaharvest sandbox --slug "add-tests"/);
+});
+
+test("createSandboxBranch supports optional worktree and validateRepoHealth reports state", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qh-wt-"));
+  try {
+    execFileSync("git", ["init", "-b", "main"], { cwd: tmp });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: tmp });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, "a.txt"), "hello\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: tmp });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: tmp });
+
+    const wt = createSandboxBranch("parallel-task", "harvest/", tmp, { worktree: true });
+    assert.equal(wt.ok, true);
+    assert.equal(wt.branch, "harvest/parallel-task");
+    assert.equal(fs.existsSync(wt.worktreePath), true);
+    assert.equal(currentBranch(tmp), "main");
+
+    const health = validateRepoHealth(wt.worktreePath);
+    assert.equal(health.gitRepo, true);
+    assert.equal(health.branch, "harvest/parallel-task");
+    assert.equal(health.workingTreeClean, true);
+    assert.equal(health.onProtectedBranch, false);
+
+    execFileSync("git", ["worktree", "remove", "--force", wt.worktreePath], { cwd: tmp });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
