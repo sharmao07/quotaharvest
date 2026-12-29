@@ -153,10 +153,10 @@ Default cost estimates: `S = 5%`, `M = 12%`, `L = 25%` (customize in `.quotaharv
 | `next [--remaining-pct N] [--file PATH] [--json]` | Pick the highest `value / cost` task that fits usable quota |
 | `plan [--remaining-pct N] [--file PATH] [--json]` | Best-effort session plan (0/1 knapsack from your size/value estimates) inside usable quota |
 | `scout [--limit N] [--append] [--json]` | Scan repo for `TODO`/`FIXME`, missing tests, and large files (`>= 400` lines; auto-dedupes on `--append`) |
-| `sandbox --slug NAME [--json]` | Switch to an isolated `harvest/<slug>` branch |
+| `sandbox --slug NAME [--worktree] [--json]` | Switch to an isolated `harvest/<slug>` branch (or create a separate git worktree under `.quotaharvest/worktrees/<slug>`) |
 | `discard [--branch NAME] [--to main] [--clean-untracked] [--json]` | Safely discard a failed `harvest/*` branch and return to `main`/`master` |
 | `record --title STR --status ... [--cost N] [--actual-cost N] [--size S\|M\|L] [--task-id FILE:LINE]` | Log `kept`/`discarded`/`wrapped` result, track actual vs estimated quota to calibrate `S/M/L`, and auto-check task box |
-| `harvest [--out PATH] [--remaining-pct N] [--json]` | Write the morning `HARVEST.md` summary |
+| `harvest [--out PATH] [--remaining-pct N] [--test-minutes N] [--min-value N] [--json]` | Write the morning `HARVEST.md` summary (with deferred tasks, recovery check, and next command) |
 
 ---
 
@@ -175,27 +175,27 @@ Then it writes `HARVEST.md`. Work ends up cleanly committed on its own branch or
 
 ### How does it estimate a task's cost? Does it learn from past runs?
 
-Static in v1, not learned yet. Tag tasks in `TODO.md` / `IDEAS.md` with `[size:S|M|L]` (defaults `S = 5%`, `M = 12%`, `L = 25%`, changeable in `.quotaharvest/config.json`). Untagged tasks are guessed from keywords: "test" / "typo" / "fix" → S, "rewrite" / "migration" / "refactor all" → L, everything else → M.
+It starts with configurable defaults and calibrates from past runs. Tag tasks in `TODO.md` / `IDEAS.md` with `[size:S|M|L]` (defaults `S = 5%`, `M = 12%`, `L = 25%`, changeable in `.quotaharvest/config.json`). Untagged tasks are guessed from keywords: "test" / "typo" / "fix" → S, "rewrite" / "migration" / "refactor all" → L, everything else → M.
 
-Learning from past runs is the obvious next upgrade — `.quotaharvest/ledger.json` already logs each task's recorded `costPct` — but v1 stays simple and predictable first. *(Asked by [@debashish_ghosal](https://dev.to/debashish_ghosal))*
+Whenever you log real usage with `quotaharvest record --size S|M|L --actual-cost N`, `.quotaharvest/ledger.json` stores it and `calibrateCostEstimates()` automatically averages actual quota per size for subsequent `next`, `plan`, and `harvest` runs. *(Asked by [@debashish_ghosal](https://dev.to/debashish_ghosal))*
 
 ### Is the 10% reserve fixed? My test suite is slow.
 
-10% is only the default. Set `reservePct` per repo in `.quotaharvest/config.json`, or override per run with `--reserve-pct`. If your suite takes 20 minutes, bump the reserve up so there's always quota left to prove the work. Auto-sizing the reserve from measured test duration isn't in v1. *(Asked by [@metrabrief](https://dev.to/metrabrief))*
+10% is only the default. Set `reservePct` per repo in `.quotaharvest/config.json`, override per run with `--reserve-pct`, or pass `--test-minutes N` (or set `testMinutes` in `.quotaharvest/config.json`) to scale the reserve up automatically based on test suite duration (`baseReserve + testMinutes * 0.5`, capped at 50%; explicit `--reserve-pct` still wins). *(Asked by [@metrabrief](https://dev.to/metrabrief))*
 
 ### Does `HARVEST.md` end with the exact next command to run?
 
-Not yet — good suggestion, on the list for the next update. The plan is a copy-pasteable "Next command" block at the end (the exact `next` / `sandbox` command or remaining task ID) so the post-reset session doesn't have to re-scan the repo. *(Suggested by [@syedfahads](https://dev.to/syedfahads))*
+Yes. `HARVEST.md` ends with a copy-pasteable `## Next Command` block (`quotaharvest sandbox --slug "..."`, `quotaharvest scout --limit 5 --append`, or `quotaharvest next`) alongside `## Deferred / Skipped Tasks` and a `## Recovery Check` so the post-reset session picks up immediately without re-scanning the repo. *(Suggested by [@syedfahads](https://dev.to/syedfahads))*
 
 ### Can a run ever land work directly on `main`?
 
-No. Every task runs on an isolated `harvest/<slug>` branch (`isolatedBranchRequired: true`), and `discard` refuses to delete any branch that doesn't start with `harvest/`. A loop that hits the wall mid-refactor strands the mess on its own branch; `main` stays untouched. *(Raised by [@kevinhall](https://dev.to/kevinhall))*
+No. Every task runs on an isolated `harvest/<slug>` branch (`isolatedBranchRequired: true`) — or a separate git worktree with `quotaharvest sandbox --slug NAME --worktree` — and `discard` refuses to delete any branch that doesn't start with `harvest/`. A loop that hits the wall mid-refactor strands the mess on its own branch; `main` stays untouched. *(Raised by [@kevinhall](https://dev.to/kevinhall))*
 
 ### Cost can be estimated, but who decides a task's value? Won't it pack small unimportant tasks just to burn quota?
 
-You decide. Tag tasks with `[value:1-5]` alongside size; `plan` packs the combination with the highest total value that fits the usable budget, and `next` picks the best value-per-cost task. `TODO.md` and `IDEAS.md` items compete in the same pool — neither file automatically outranks the other, so put real priorities in the value tags.
+You decide. Tag tasks with `[value:1-5]` alongside size. `TODO.md` strictly outranks `IDEAS.md` (`priorityTier` orders primary backlog files before secondary ones in `next`), and you can set a `minValue` floor in `.quotaharvest/config.json` (or pass `--min-value N`) so QuotaHarvest skips low-value filler instead of burning quota just to fill the budget.
 
-The filler risk is real if everything is tagged high value: the knapsack is only as honest as your tags. If a task wouldn't matter tomorrow, tag it low or leave it out — QuotaHarvest would rather leave quota unused inside the reserve than invent work. *(Asked by [@harlan_vibepier](https://dev.to/harlan_vibepier))*
+The filler risk is real if everything is tagged high value: planning is only as honest as your tags. Leave low-priority items tagged low or out of `TODO.md` — QuotaHarvest would rather stop cleanly than invent work. *(Asked by [@harlan_vibepier](https://dev.to/harlan_vibepier))*
 
 ### Why stop early instead of running until the limit and rotating accounts?
 
