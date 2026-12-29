@@ -26,14 +26,16 @@ Implemented every feature requested across the dev.to comments:
 - Added `.github/clones.json` (seeded at 123 clones) and daily `.github/workflows/clones.yml` using `secrets.TRAFFIC_TOKEN`.
 - Styled and centered the badge in `README.md` (`style=for-the-badge`).
 
+### 4. README FAQ & CLI Reference Sync (`8f086bd`)
+- Updated all outdated FAQ answers (cost calibration, `--test-minutes` reserve scaling, `HARVEST.md` `## Next Command` block, `--worktree` isolation, and `TODO.md` priority tier + `--min-value` floor).
+- Updated `sandbox` and `harvest` rows in the CLI Reference table.
+
+### 5. Published to npm (`78ae328` — `quotaharvest@1.3.1`)
+- Fixed missing `#!/usr/bin/env node` shebang in `bin/quotaharvest.js` and normalized `"bin": { "quotaharvest": "bin/quotaharvest.js" }` in `package.json` after `1.3.0` stripped the bin entry.
+- Published **`quotaharvest@1.3.1`** cleanly to npm (`latest` tag) with zero warnings: https://www.npmjs.com/package/quotaharvest.
+
 ## Verification
 
 - `node --test`: **20/20 passed** (including 5 new tests covering calibration, test-duration reserve, `TODO` priority + `minValue` floor, `HARVEST.md` recovery/deferred/next-command sections, and `--worktree` + `validateRepoHealth`).
-
-## Remaining Manual Step
-
-- Publish to npm (not logged in locally):
-  ```bash
-  npm login
-  npm publish
-  ```
+- `./bin/quotaharvest.js --help` and `npm pack --dry-run`: clean (19.9 kB / 11 files).
+- Live install path: `npx quotaharvest init --skill-dir ~/.claude/skills`.
