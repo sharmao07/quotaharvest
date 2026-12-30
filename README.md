@@ -8,7 +8,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
 
 <p align="center">
-  <img src="https://img.shields.io/badge/clones-226-blue?style=for-the-badge&logo=git&logoColor=white" alt="Clones" height="36" />
+  <img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fsharmao07%2Fquotaharvest%2Fmain%2F.github%2Fclones.json&query=%24.total&label=clones&color=blue&style=for-the-badge&logo=git&logoColor=white&cacheSeconds=3600" alt="Clones" height="36" />
 </p>
 
 ![QuotaHarvest demo: dual-window status, knapsack session plan, and WRAP_UP at 10%](./assets/demo.jpg)
